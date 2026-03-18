@@ -1,0 +1,171 @@
+---
+title: "Youth Unemployment in the United Kingdom"
+subtitle: "Monthly Unemployment Rates Among 15–24 Year Olds, 2008–2025"
+author: ""
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    highlight: pygments
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(httr)
+library(ggplot2)
+library(knitr)
+library(scales)
+```
+
+---
+
+# Introduction
+
+This analysis tracks monthly youth unemployment in the UK from January 2008 to November 2025. Youth unemployment is the share of the labour force aged 15 to 24 that is unemployed and actively seeking work.
+
+The data are drawn from the OECD's Labour Force Survey data. The series is calendar and seasonally adjusted, allowing for meaningful month-on-month comparisons free from seasonal distortions.
+
+---
+
+# Data and Methodology
+
+## Data Source
+
+Data is retrieved using the OECD SDMX REST API. This provides monthly unemployment data.
+
+The specific series used is:
+
+- **Country:** United Kingdom (GBR)
+- **Measure:** Monthly unemployment rate (`UNE_LF_M`)
+- **Unit:** Percentage of the labour force in the same subgroup
+- **Age group:** 15 to 24 years (`Y15T24`)
+- **Sex:** Total (both sexes)
+- **Adjustment:** Calendar and seasonally adjusted
+- **Frequency:** Monthly
+- **Coverage:** January 2008 – November 2025
+
+## API Query
+
+The data is retrieved  using R's `httr` package. 
+
+```{r api-function}
+api_query <- function(endpoint, queries = list()) {
+  url <- modify_url("https://sdmx.oecd.org", path = endpoint, query = queries)
+  response <- httr::GET(url)
+  json_text <- content(response, "text", encoding = "UTF-8")
+  jsonlite::fromJSON(json_text)
+}
+
+description <- api_query(
+  "/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/GBR..._Z.Y._T.Y15T24..M",
+  list(
+    format                 = "json",
+    startPeriod            = "2008-01",
+    endPeriod              = "2026-02",
+    dimensionAtObservation = "AllDimensions"
+  )
+)
+```
+
+## Data Parsing
+
+The SDMX-JSON response returns observations as a wide dataframe with one column per time period. The code below extracts the unemployment rate values and aligns them to the correct dates.
+
+```{r parse-data}
+values <- sapply(description$dataSets$observations, function(x) x[[1]][1])
+
+dates <- as.Date(
+  description$structure$dimensions$observation$values[[10]]$start,
+  format = "%Y-%m-%dT%H:%M:%S"
+)
+
+unemp_df <- data.frame(
+  date = dates,
+  rate = as.numeric(values)
+)
+```
+
+---
+
+# Results
+
+## Summary Statistics
+
+```{r summary-table}
+summary_stats <- unemp_df %>%
+  summarise(
+    `Start Date`       = format(min(date), "%B %Y"),
+    `End Date`         = format(max(date), "%B %Y"),
+    `Observations`     = n(),
+    `Mean Rate (%)`    = round(mean(rate, na.rm = TRUE), 1),
+    `Minimum Rate (%)` = round(min(rate, na.rm = TRUE), 1),
+    `Maximum Rate (%)` = round(max(rate, na.rm = TRUE), 1),
+    `Latest Rate (%)`  = round(last(rate), 1)
+  )
+
+kable(t(summary_stats), col.names = c("Value"),
+      caption = "Summary Statistics: UK Youth Unemployment Rate (15–24), 2008–2025")
+```
+
+
+# Trends and Commentary
+
+## Chart
+
+```{r chart, fig.width=10, fig.height=5.5, fig.cap="UK Youth Unemployment Rate (15–24), January 2008 – November 2025. Source: OECD Labour Force Survey."}
+
+# Annotate key events
+events <- data.frame(
+  date  = as.Date(c("2008-01-01", "2020-03-01")),
+  label = c("Financial Crisis", "COVID-19")
+) %>%
+  left_join(unemp_df, by = "date")
+
+ggplot(unemp_df, aes(x = date, y = rate)) +
+  geom_line() +
+  geom_vline(data = events, aes(xintercept = date),
+             linetype = "dashed", colour = "grey50") +
+  geom_text(data = events, aes(x = date, y = 20, label = label),
+            hjust = -0.1, size = 3) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y") +
+  scale_y_continuous(limits = c(0, NA), labels = function(x) paste0(x, "%")) +
+  labs(
+    title   = "UK Youth Unemployment Rate (Ages 15–24)",
+    subtitle = "Monthly, seasonally adjusted | January 2008 – November 2025",
+    x       = NULL,
+    y       = "Unemployment Rate (%)",
+    caption = "Source: OECD Labour Force Survey. Retrieved via OECD SDMX REST API."
+  ) +
+  theme_minimal()
+```
+
+## Commentary
+
+The data reveal three distinct phases in UK youth unemployment since 2008.
+
+**The Global Financial Crisis (2008–2012).** Youth unemployment rose sharply 
+after the 2008 financial crisis, peaking at around 25% in late 2011. Young 
+workers tend to be among the most exposed during downturns — more likely to 
+be on temporary contracts and less likely to have built up the employment 
+history that offers some protection.
+
+**The Recovery Period (2013–2019).** From 2013, the rate fell steadily, 
+reaching around 11-12% by 2019 as the UK economy grew and the labour market 
+tightened.
+
+**The COVID-19 Pandemic and Aftermath (2020–2025).** The pandemic pushed the 
+rate back up to around 16% by mid-2020, though the recovery was quicker than 
+after the financial crisis, aided in part by the furlough scheme. By 2022 the 
+rate had returned to pre-pandemic levels. Since then, however, it has risen 
+again. As of November 2025, youth unemployment remains above its post-pandemic low.
+
+---
+
+# References
+
+OECD (2025). *Labour Force Statistics: Monthly unemployment rates by age and sex*. OECD SDMX REST API, dataflow `OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0`. Retrieved March 2026 from `https://sdmx.oecd.org`.
